@@ -1,0 +1,10 @@
+# Cấu hình thật của từng instance — KHÔNG commit (chứa Hub URL / Worker ID thật).
+worker.env
+# Trạng thái chạy, log, hàng đợi, kết quả — của riêng từng instance.
+state/
+# Môi trường Python và cache.
+.venv/
+__pycache__/
+*.pyc
+# Bản upstream giữ local để đối chiếu, không cần push.
+muse_worker.upstream*.py

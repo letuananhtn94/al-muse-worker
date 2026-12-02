@@ -258,7 +258,7 @@ def run_loop(cfg: dict, execute) -> int:
     QUEUE.mkdir(parents=True, exist_ok=True)
     RESULTS.mkdir(parents=True, exist_ok=True)
     write_status(cfg, state="running", last_heartbeat_at=_now_iso(), last_presence_at=_now_iso())
-    log(f"[{cfg['worker_id']}] Worker v2 started. Hub={cfg['hub_url']} roles={','.join(cfg['roles'])} lease={cfg['lease_seconds']}s heartbeat={cfg['heartbeat_seconds']}s polling={cfg['polling_seconds']}s presence={PRESENCE_SECONDS}s adapter={cfg.get('adapter_module')}")
+    log(f"[{cfg['worker_id']}] Worker v3 MCP started. Hub={cfg['hub_url']} roles={','.join(cfg['roles'])} lease={cfg['lease_seconds']}s heartbeat={cfg['heartbeat_seconds']}s polling={cfg['polling_seconds']}s presence={PRESENCE_SECONDS}s adapter={cfg.get('adapter_module')}")
     shutdown = threading.Event()
     threading.Thread(target=presence_loop, args=(cfg, shutdown), daemon=True).start()
     idle_sleep = float(cfg["polling_seconds"])
@@ -357,7 +357,7 @@ def main(argv: list[str]) -> int:
         check = check_hub(cfg)
         result = {"ok": check["reachable"], "check": check}
         try:
-            presence = post(cfg, "/api/workers/heartbeat", {"worker_id": cfg["worker_id"], "roles": cfg["roles"]})
+            presence = tool(cfg, "register_worker", {"worker_id": cfg["worker_id"], "roles": cfg["roles"]})
             result["presence"] = presence
         except Exception as e:
             result["presence_error"] = str(e)[:300]

@@ -1,14 +1,31 @@
-"""Stateless Streamable HTTP MCP client for the Hub; no REST task fallback."""
+"""Stateless Streamable HTTP MCP client for the Hub; no REST task fallback.
+
+Local adaptation (v3.1): the MCP token lives in the platform secret store
+(connection custom.muse-hub), never in a file. Each call fetches a fresh
+surrogate from authd; Sentinel swaps it for the real token on egress to the
+registered host. If MUSE_MCP_TOKEN is set in worker.env (32+ chars) it is
+used instead, for operators who provide the token directly.
+"""
 import json
 import re
+import sys
 import uuid
 import hashlib
 from pathlib import Path
 
+
+def _auth_token(cfg):
+    token = (cfg.get("mcp_token") or "").strip()
+    if token:
+        return token
+    sys.path.insert(0, "/opt/muse/skills/custom-connector-setup/bin")
+    from dynamic_credentials import dynamic_credential_entry
+    return dynamic_credential_entry("custom.muse-hub", "access_token")["surrogate"]
+
 def rpc(client,cfg,method,params=None,notification=False):
     msg={"jsonrpc":"2.0","method":method,"params":params or {}}
     if not notification: msg["id"]=uuid.uuid4().hex
-    headers={"Authorization":"Bearer "+cfg["mcp_token"],"Accept":"application/json, text/event-stream"}
+    headers={"Authorization":"Bearer "+_auth_token(cfg),"Accept":"application/json, text/event-stream"}
     response=client.post(cfg["hub_url"]+"/mcp",json=msg,headers=headers)
     response.raise_for_status()
     if notification: return None
@@ -38,7 +55,7 @@ def upload(client,cfg,path,job_id=None):
     url=info["upload_path"]
     if not url.startswith("/api/files?"): raise ValueError("Invalid upload path")
     with path.open("rb") as f:
-        response=client.post(cfg["hub_url"]+url,content=f,headers={"Authorization":"Bearer "+cfg["mcp_token"],"Content-Type":"application/octet-stream"})
+        response=client.post(cfg["hub_url"]+url,content=f,headers={"Authorization":"Bearer "+_auth_token(cfg),"Content-Type":"application/octet-stream"})
     response.raise_for_status()
     result=response.json()
     if job_id: call(client,cfg,"attach_file",{"file_id":result["file_id"],"job_id":job_id})
@@ -53,7 +70,7 @@ def download(client,cfg,file_id,dest):
     h=hashlib.sha256()
     size=0
     try:
-        with client.stream("GET",cfg["hub_url"]+"/api/files/"+file_id,headers={"Authorization":"Bearer "+cfg["mcp_token"]}) as response:
+        with client.stream("GET",cfg["hub_url"]+"/api/files/"+file_id,headers={"Authorization":"Bearer "+_auth_token(cfg)}) as response:
             response.raise_for_status()
             with tmp.open("xb") as f:
                 for b in response.iter_bytes():

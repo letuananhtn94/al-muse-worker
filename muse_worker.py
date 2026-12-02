@@ -24,6 +24,10 @@ DESIRED_FILE = STATE / "desired_state.txt"
 LOCK_FILE = STATE / "worker.lock"
 PID_FILE = STATE / "worker.pid"
 PRESENCE_SECONDS = 30
+# Local fix (v3.1): write_status từng bị ghi rách khi presence thread và
+# main loop cùng ghi (read-modify-write không nguyên tử, presence_ok reset).
+# Khóa này + ghi qua file tạm + os.replace làm mọi lần ghi là nguyên tử.
+_STATUS_LOCK = threading.Lock()
 ALLOWED_ROLES = {"lead", "general", "coder", "researcher", "tester", "devops", "designer"}
 CONFIG_KEYS = ("worker_id", "hub_url", "roles", "lease_seconds", "heartbeat_seconds", "polling_seconds", "adapter_module")
 
@@ -83,7 +87,18 @@ def load_config() -> dict:
     u = urlsplit(hub_url)
     if u.scheme != "https" or not u.hostname or u.path or u.query or u.fragment or u.username or u.password:
         errors.append("Hub URL must be HTTPS origin without /mcp")
-    if len(token) < 32: errors.append("MUSE_MCP_TOKEN required (32+ characters)")
+    # Local adaptation (v3.1): token không bắt buộc trong worker.env — mặc
+    # định lấy từ secret store (custom.muse-hub) qua surrogate. Chỉ kiểm
+    # tra độ dài khi token được ghi trực tiếp trong worker.env.
+    if token and len(token) < 32:
+        errors.append("MUSE_MCP_TOKEN nếu có phải từ 32 ký tự")
+    if not token:
+        try:
+            sys.path.insert(0, "/opt/muse/skills/custom-connector-setup/bin")
+            from dynamic_credentials import dynamic_credential_entry
+            dynamic_credential_entry("custom.muse-hub", "access_token")
+        except Exception:
+            errors.append("MCP token chưa có trong secret store (custom.muse-hub) — nhập token qua form bảo mật")
     if not hub_url.startswith(("http://", "https://")):
         errors.append("MUSE_HUB_URL phải bắt đầu bằng http:// hoặc https://")
     if not worker_id or len(worker_id) > 64 or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for c in worker_id):
@@ -123,6 +138,11 @@ def _make_client(timeout: float = 15.0):
 
 
 def write_status(cfg: dict, **extra) -> None:
+    with _STATUS_LOCK:
+        _write_status_locked(cfg, **extra)
+
+
+def _write_status_locked(cfg: dict, **extra) -> None:
     STATE.mkdir(parents=True, exist_ok=True)
     status = {
         "worker_id": cfg["worker_id"],
@@ -155,7 +175,9 @@ def write_status(cfg: dict, **extra) -> None:
             pass
     status["updated_at"] = _now_iso()
     status.update(extra)
-    STATUS_FILE.write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp = STATUS_FILE.with_name(STATUS_FILE.name + ".tmp")
+    tmp.write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, STATUS_FILE)
 
 
 def desired_state() -> str:
@@ -221,13 +243,15 @@ def presence_loop(cfg: dict, stop: threading.Event) -> None:
     while not stop.is_set():
         try:
             tool(cfg, "register_worker", {"worker_id": cfg["worker_id"], "roles": cfg["roles"]})
-            write_status(cfg, last_presence_at=_now_iso(), presence_error=None)
-            # Tăng đếm presence_ok một cách an toàn qua file status.
-            try:
-                s = json.loads(STATUS_FILE.read_text(encoding="utf-8"))
-                write_status(cfg, presence_ok=int(s.get("presence_ok", 0)) + 1)
-            except Exception:
-                pass
+            # Đọc-tăng-ghi dưới cùng một khóa để không mất đếm khi
+            # main loop ghi status cùng lúc.
+            with _STATUS_LOCK:
+                try:
+                    s = json.loads(STATUS_FILE.read_text(encoding="utf-8"))
+                    current = int(s.get("presence_ok", 0))
+                except Exception:
+                    current = 0
+                _write_status_locked(cfg, last_presence_at=_now_iso(), presence_error=None, presence_ok=current + 1)
         except Exception as e:
             log(f"[{cfg['worker_id']}] Presence failed: {e}")
             write_status(cfg, presence_error=str(e)[:200])

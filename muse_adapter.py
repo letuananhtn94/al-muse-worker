@@ -22,7 +22,7 @@ Cách thực thi:
   execute() gọi delegate() cho từng subtask (delegate tự gắn
   assigned_by = Worker ID và parent_job_id = task hiện tại, do
   worker cung cấp), rồi theo dõi kết quả các task con qua Hub
-  GET /api/tasks, tổng hợp và trả về kết quả đã tổng hợp.
+  MCP list_tasks, tổng hợp và trả về kết quả đã tổng hợp.
   Không báo hoàn thành task cha trước khi có kết quả con (nếu cần).
 """
 import json
@@ -72,10 +72,8 @@ def _wait_child(child_job_id: str, lost_event, timeout_seconds: int = 300) -> di
     while time.time() < deadline:
         if lost_event is not None and lost_event.is_set():
             raise RuntimeError("lease lost while waiting for child task")
-        with mw._make_client(15.0) as client:
-            resp = client.get(f"{cfg['hub_url']}/api/tasks")
-            resp.raise_for_status()
-            for t in resp.json().get("tasks", []):
+        if True:
+            for t in mw.tool(cfg,"list_tasks",{"limit":100}).get("tasks", []):
                 if str(t.get("job_id")) == child_job_id:
                     if t.get("status") == "completed":
                         return {"status": "ok", "result": t.get("result") or ""}
@@ -89,6 +87,9 @@ def execute(task: dict, lost_event, delegate=None) -> str:
     job_id = str(task["job_id"])
     QUEUE.mkdir(parents=True, exist_ok=True)
     RESULTS.mkdir(parents=True, exist_ok=True)
+    mw,cfg=_hub_client()
+    task=dict(task)
+    task["attachments"]=mw.tool(cfg,"list_files",{"job_id":job_id,"limit":100})["files"]
     # Ghi task nguyên vẹn, kèm người giao / task cha / worker đích nếu có.
     (QUEUE / f"{job_id}.json").write_text(
         json.dumps(task, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -133,5 +134,14 @@ def execute(task: dict, lost_event, delegate=None) -> str:
         return aggregated
     result = _wait_result(job_id, lost_event)
     if result.get("status") == "ok":
-        return str(result.get("result", ""))
+        from hub_mcp_client import upload
+        ids=[]
+        with mw._make_client(120.0) as client:
+            for path in result.get("output_files",[]):
+                if lost_event.is_set(): raise RuntimeError("lease lost")
+                p=Path(path).resolve()
+                allowed=(STATE/"artifacts"/job_id).resolve()
+                if not p.is_relative_to(allowed) or not p.is_file(): raise ValueError("Output outside task artifact directory")
+                ids.append(upload(client,cfg,p,job_id)["file_id"])
+        return str(result.get("result", "")) + ("\nFile IDs: "+", ".join(ids) if ids else "")
     raise RuntimeError(str(result.get("error", "executor error"))[:500])

@@ -1,26 +1,4 @@
-"""
-Muse Worker v2 — nâng cấp từ repo letuananhtn94/al-muse-worker, commit 6b803f26.
-File gốc mới được giữ tại muse_worker.upstream-v2.py.
-Cấu hình hiện tại được giữ nguyên: Hub, Worker ID, roles lấy từ worker.env
-(không ghi đè). Thêm so với v1:
-- Presence độc lập mỗi 30 giây: POST /api/workers/heartbeat (Hub đánh dấu
-  Offline sau 120 giây), chạy trên thread riêng, không phụ thuộc task.
-- Task heartbeat gia hạn lease riêng: POST /api/tasks/<job_id>/heartbeat
-  mỗi min(60, lease/3) giây; thất bại -> đặt lost_event, dừng an toàn.
-- Adapter thật qua MUSE_ADAPTER_MODULE (muse_adapter.execute):
-  execute(task, lost_event, delegate). Không có adapter -> từ chối khởi động.
-- Delegate Lead: chỉ khi "lead" trong roles. delegate(role, prompt,
-  target_worker_id=None) POST /api/tasks, tự gắn assigned_by = Worker ID
-  và parent_job_id = task hiện tại. Worker thường nhận delegate=None.
-- Giao task theo role / muse id: task có target_worker_id thì CHỈ worker
-  đó được nhận; task có role thì chỉ worker có role đó được nhận. Worker
-  kiểm tra lại sau khi claim (phòng khi Hub không lọc): không khớp thì
-  trả task về Hub (/fail, retry=True) và không thực thi, không báo complete.
-- Sửa lỗi v1: status.json trước đây merge giá trị cũ đè lên worker_id /
-  hub_url mới; nay các trường cấu hình luôn lấy từ cfg hiện tại.
-- Không chạy prompt như shell, không báo complete khi chưa có kết quả thật.
-- File lock chống trùng, tôn trọng Stop (desired_state / SIGTERM).
-"""
+"""Muse Worker v3: MCP-only task coordination, local runtime adapter."""
 import fcntl
 import importlib
 import json
@@ -33,6 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
+from hub_mcp_client import call as mcp_call
+from urllib.parse import urlsplit
 
 BASE = Path(__file__).resolve().parent
 STATE = BASE / "state"
@@ -99,6 +79,11 @@ def load_config() -> dict:
         polling = 5
     adapter_module = get("MUSE_ADAPTER_MODULE", "")
     errors = []
+    token = get("MUSE_MCP_TOKEN", "")
+    u = urlsplit(hub_url)
+    if u.scheme != "https" or not u.hostname or u.path or u.query or u.fragment or u.username or u.password:
+        errors.append("Hub URL must be HTTPS origin without /mcp")
+    if len(token) < 32: errors.append("MUSE_MCP_TOKEN required (32+ characters)")
     if not hub_url.startswith(("http://", "https://")):
         errors.append("MUSE_HUB_URL phải bắt đầu bằng http:// hoặc https://")
     if not worker_id or len(worker_id) > 64 or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for c in worker_id):
@@ -117,6 +102,7 @@ def load_config() -> dict:
         raise ValueError("; ".join(errors))
     return {
         "hub_url": hub_url,
+        "mcp_token": token,
         "worker_id": worker_id,
         "roles": roles,
         "lease_seconds": lease,
@@ -179,21 +165,16 @@ def desired_state() -> str:
         return "running"
 
 
-def post(cfg: dict, path: str, payload: dict):
-    with _make_client(15.0) as client:
-        resp = client.post(f"{cfg['hub_url']}{path}", json=payload)
-        resp.raise_for_status()
-        return resp.json()
+def tool(cfg, name, args):
+    with _make_client(30.0) as client:
+        return mcp_call(client,cfg,name,args)
 
-
-def check_hub(cfg: dict) -> dict:
+def check_hub(cfg):
     try:
-        with _make_client(10.0) as client:
-            resp = client.get(f"{cfg['hub_url']}/health")
-            return {"reachable": resp.status_code < 500, "http_status": resp.status_code, "checked_at": _now_iso()}
+        tool(cfg,"get_storage_info",{})
+        return {"reachable":True,"transport":"streamable-http","checked_at":_now_iso()}
     except Exception as e:
-        return {"reachable": False, "http_status": None, "error": str(e)[:300], "checked_at": _now_iso()}
-
+        return {"reachable":False,"error":type(e).__name__,"checked_at":_now_iso()}
 
 def _valid_worker_id(value) -> bool:
     return bool(value) and len(str(value)) <= 64 and all(
@@ -212,7 +193,7 @@ def delegate_task(cfg: dict, role: str, prompt: str, parent_job_id: str, target_
             raise ValueError(f"target_worker_id không hợp lệ: {target_worker_id}")
         if str(target_worker_id) == cfg["worker_id"]:
             raise ValueError("không tự giao task cho chính mình")
-    return post(cfg, "/api/tasks", {
+    return tool(cfg, "assign_task", {
         "role": role,
         "prompt": prompt,
         "assigned_by": cfg["worker_id"],
@@ -231,7 +212,7 @@ def _assignment_mismatch(cfg: dict, task: dict):
     if target and str(target) != cfg["worker_id"]:
         return f"task target_worker_id={target}, worker này là {cfg['worker_id']}"
     role = task.get("role")
-    if role and role not in cfg["roles"]:
+    if not target and role and role not in cfg["roles"]:
         return f"task role={role}, worker này có roles={','.join(cfg['roles'])}"
     return None
 
@@ -239,7 +220,7 @@ def _assignment_mismatch(cfg: dict, task: dict):
 def presence_loop(cfg: dict, stop: threading.Event) -> None:
     while not stop.is_set():
         try:
-            post(cfg, "/api/workers/heartbeat", {"worker_id": cfg["worker_id"], "roles": cfg["roles"]})
+            tool(cfg, "register_worker", {"worker_id": cfg["worker_id"], "roles": cfg["roles"]})
             write_status(cfg, last_presence_at=_now_iso(), presence_error=None)
             # Tăng đếm presence_ok một cách an toàn qua file status.
             try:
@@ -254,10 +235,10 @@ def presence_loop(cfg: dict, stop: threading.Event) -> None:
 
 
 def renew_loop(cfg: dict, job_id: str, stop: threading.Event, lost: threading.Event) -> None:
-    interval = min(60, cfg["lease_seconds"] // 3)
+    interval = min(cfg["heartbeat_seconds"], cfg["lease_seconds"] // 3)
     while not stop.wait(interval):
         try:
-            post(cfg, f"/api/tasks/{job_id}/heartbeat", {"worker_id": cfg["worker_id"], "lease_seconds": cfg["lease_seconds"]})
+            tool(cfg, "task_heartbeat", {"job_id":job_id,"worker_id": cfg["worker_id"], "lease_seconds": cfg["lease_seconds"]})
             write_status(cfg, last_heartbeat_at=_now_iso())
         except Exception as e:
             log(f"[{cfg['worker_id']}] Task heartbeat failed for {job_id}: {e}")
@@ -294,10 +275,9 @@ def run_loop(cfg: dict, execute) -> int:
                     write_status(cfg, state="stopped")
                     return 0
                 try:
-                    resp = client.post(f"{cfg['hub_url']}/api/tasks/claim", json={"worker_id": cfg["worker_id"], "roles": cfg["roles"], "lease_seconds": cfg["lease_seconds"]})
-                    resp.raise_for_status()
+                    resp = mcp_call(client,cfg,"receive_task",{"worker_id": cfg["worker_id"], "roles": cfg["roles"], "lease_seconds": cfg["lease_seconds"]})
                     write_status(cfg, hub_reachable=True, last_connection_at=_now_iso(), last_error=None)
-                    task = resp.json().get("task")
+                    task = resp.get("task")
                     if not task:
                         time.sleep(idle_sleep)
                         idle_sleep = min(idle_sleep + 1.0, 10.0)
@@ -310,7 +290,7 @@ def run_loop(cfg: dict, execute) -> int:
                     if mismatch:
                         log(f"[{cfg['worker_id']}] Task {job_id} không dành cho worker này ({mismatch}); trả về Hub để worker đúng nhận.")
                         try:
-                            client.post(f"{cfg['hub_url']}/api/tasks/{job_id}/fail", json={"worker_id": cfg["worker_id"], "error": "assignment mismatch: " + mismatch, "retry": True}).raise_for_status()
+                            mcp_call(client,cfg,"report_failure",{"job_id":job_id,"worker_id": cfg["worker_id"], "error": "assignment mismatch: " + mismatch, "retry": True})
                         except Exception as e:
                             log(f"[{cfg['worker_id']}] Could not release mismatched task {job_id}: {e}")
                         # Tránh claim lại liên tục cùng một task khi Hub
@@ -344,12 +324,12 @@ def run_loop(cfg: dict, execute) -> int:
                             log(f"[{cfg['worker_id']}] Lease lost for {job_id}, not reporting complete.")
                             write_status(cfg, state="running", current_task=None, last_error="lease lost during execution")
                         else:
-                            client.post(f"{cfg['hub_url']}/api/tasks/{job_id}/complete", json={"worker_id": cfg["worker_id"], "result": str(result)}).raise_for_status()
+                            mcp_call(client,cfg,"finish_task",{"job_id":job_id,"worker_id": cfg["worker_id"], "result": str(result)})
                             log(f"[{cfg['worker_id']}] Completed {job_id} with real result.")
                     except Exception as exc:
                         if not lost.is_set():
                             try:
-                                client.post(f"{cfg['hub_url']}/api/tasks/{job_id}/fail", json={"worker_id": cfg["worker_id"], "error": type(exc).__name__ + ": " + str(exc)[:300], "retry": True}).raise_for_status()
+                                mcp_call(client,cfg,"report_failure",{"job_id":job_id,"worker_id": cfg["worker_id"], "error": type(exc).__name__ + ": " + str(exc)[:300], "retry": True})
                             except Exception as e:
                                 log(f"[{cfg['worker_id']}] Could not report fail for {job_id}: {e}")
                         else:
@@ -374,14 +354,15 @@ def main(argv: list[str]) -> int:
         except ValueError as e:
             print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
             return 2
-        result = {"ok": True, "check": check_hub(cfg)}
+        check = check_hub(cfg)
+        result = {"ok": check["reachable"], "check": check}
         try:
             presence = post(cfg, "/api/workers/heartbeat", {"worker_id": cfg["worker_id"], "roles": cfg["roles"]})
             result["presence"] = presence
         except Exception as e:
             result["presence_error"] = str(e)[:300]
         print(json.dumps(result, ensure_ascii=False))
-        return 0
+        return 0 if result["ok"] and "presence_error" not in result else 2
     try:
         cfg = load_config()
     except ValueError as e:

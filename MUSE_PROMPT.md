@@ -1,7 +1,27 @@
-# Yêu cầu Muse triển khai Worker v3
-Hãy thực hiện trên Linux VM được cấp quyền. Repo https://github.com/letuananhtn94/al-muse-worker, main. Đọc MUSE_SETUP.md và EXECUTOR_PROTOCOL.md. Giữ workspace/cấu hình cũ, sao lưu trước khi nâng cấp.
-Tạo hoặc cập nhật workspace quản trị tiếng Việt, dark mode: Hub URL (mẫu https://hub.example.com), MCP endpoint /mcp, token nhập bí mật, Worker ID, roles, lease, heartbeat, polling, trạng thái kết nối MCP thực tế, task cha/con, file đính kèm, Storage status, log đã ẩn bí mật. Có Lưu, Test MCP, Start/Stop/Restart. Không công khai cổng quản trị. Test bằng --check-hub; không chỉ kiểm tra /health.
-Bắt buộc MCP Streamable HTTP + Bearer, không dùng REST task. Nếu kết nối MCP native của Muse được sử dụng thì không chạy thêm Python poller cùng ID. Nếu dùng worker Python, tích hợp runtime thật qua queue/result, không giả kết quả, không chạy prompt như shell. Dùng file ID, HTTP binary upload/download có token, kiểm SHA256. Đọc EXECUTOR_PROTOCOL.md.
-Lead giao việc theo role hoặc ID, ID ưu tiên role; theo dõi task con qua list_tasks, đính kèm file bằng attach_file, không báo hoàn thành cha sớm. Không tự giao cho chính mình.
-Dùng supervisor/hook/cron chính thức của Muse và storage bền vững để phục hồi khi VM thay mới; giữ token trong secret store, không ghi đè cấu hình. Nếu nền tảng không hỗ trợ thì báo rõ. Tôn trọng Stop, không chạy trùng.
-Nghiệm thu: MCP initialize/tools/list, register, nhận task vô hại, heartbeat, kết quả thật, Lead giao việc, upload ảnh và tải lại kiểm checksum, laptop offline/online nếu chủ hệ thống hỗ trợ, restart và thay VM nếu được phép. Báo kết quả thực tế và link workspace. Không tuyên bố thành công nếu chưa test.
+# Yêu cầu Muse cài Muse Worker theo chuẩn v1
+
+Đọc `INSTALL_STANDARD.md` trong repo này và làm đúng nguyên văn.
+Không tự chọn kiến trúc, cấu hình hay cơ chế phục hồi khác; lệch chuẩn
+là chưa cài xong.
+
+Chủ hệ thống cấp: Hub URL, Worker ID (duy nhất trên Hub), roles.
+Token MCP nhập qua form bảo mật vào secret store kết nối
+`custom.muse-hub` — không ghi token vào file, env, Git hay log,
+không commit Hub URL thật.
+
+Các bước:
+1. Lấy đúng bản repo đã ghim vào `~/al-muse-worker`.
+2. `bash install.sh --hub-url <hub> --worker-id <id> --roles <roles>`
+3. Làm đúng checklist `install.sh` in ra: secret store `custom.muse-hub`,
+   hook `muse-worker-task-ready` poll 5s với prompt nguyên văn
+   `hook/HOOK_PROMPT.md` (dry-run trước, đúng mới enable),
+   `bash supervisor.sh`.
+4. `bash doctor.sh --full` phải PASS toàn bộ; đối chiếu `hooks.list`
+   hook enabled và poll_interval_secs=5.
+5. Nghiệm thu theo INSTALL_STANDARD.md mục 6: task test đúng Worker ID
+   hoàn thành đầu-cuối qua Hub, hook đánh thức được agent.
+
+Báo cáo theo mẫu mục 6: chuẩn v1, Worker ID, roles, kết quả doctor,
+job_id task test, thời gian. Không tuyên bố thành công nếu chưa
+nghiệm thu thật. Không chạy poller MCP native song song, không cron
+agent giám sát, không systemd, không sửa tay worker.env/script hook.

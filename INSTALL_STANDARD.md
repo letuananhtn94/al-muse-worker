@@ -1,0 +1,104 @@
+# Chuẩn cài đặt Muse Worker — v1
+
+Mọi Muse cài worker theo đúng tài liệu này, nguyên văn. Không tự chọn
+kiến trúc, cấu hình hay cơ chế phục hồi khác. Lệch chuẩn = chưa cài xong.
+Chủ hệ thống cấp 3 thứ: Hub URL, Worker ID (duy nhất trên Hub), roles.
+Token MCP chủ hệ thống nhập qua form bảo mật vào secret store.
+
+## 1. Kiến trúc duy nhất
+
+```
+Hub (MCP Streamable HTTP, /mcp)
+  ^  poll 5s / presence 30s / heartbeat 60s        (process Python, 0 token)
+Worker Python: ~/al-muse-worker/muse_worker.py
+  |  claim task -> state/queue/<job_id>.json
+Hook muse-worker-task-ready: quét queue mỗi 5s     (script bash, 0 token khi im lặng)
+  |  có task mới / worker chết không tự dậy được -> wake
+Muse (agent): thực thi task thật -> state/results/<job_id>.result.json
+  |  worker báo finish_task lên Hub
+```
+
+Cấm biến thể:
+- Không chạy poller MCP native song song với worker Python cùng Worker ID.
+- Không dùng cron agent định kỳ để giám sát/khởi động lại worker (tốn token);
+  hook lo việc đó. Cron duy nhất được phép là space-action đồng bộ trạng thái
+  lên Space quản trị nếu có (không chạy agent).
+- Không systemd, không supervisor tự chế: phục hồi bằng hook gọi
+  `supervisor.sh` (idempotent, tôn trọng desired_state).
+- Không sửa tay `worker.env` hay script hook; lệch thì chạy lại `install.sh`.
+
+## 2. Hợp đồng cấu hình (ghim cứng)
+
+`~/al-muse-worker/worker.env`, mode 600, đúng 7 khóa:
+
+| Khóa | Giá trị |
+|---|---|
+| `MUSE_HUB_URL` | HTTPS origin do chủ hệ thống cấp, không kèm `/mcp` |
+| `MUSE_WORKER_ID` | Duy nhất trên Hub; chữ thường/số/gạch ngang, 3–32 ký tự; ID mới đặt `muse-<tên>` |
+| `MUSE_ROLES` | Chỉ thuộc: `general,lead,coder,researcher,writer,reviewer,video` |
+| `MUSE_LEASE_SECONDS` | `300` |
+| `MUSE_HEARTBEAT_SECONDS` | `60` |
+| `MUSE_POLLING_SECONDS` | `5` |
+| `MUSE_ADAPTER_MODULE` | `muse_adapter` |
+
+Presence 30s ghim trong code. Token MCP **chỉ** nằm trong secret store,
+kết nối tên `custom.muse-hub`; không bao giờ ghi token vào file, env,
+Git hay log. Hub URL thật và token không commit vào repo (tài liệu dùng
+`https://hub.example.com` làm mẫu).
+
+## 3. Hook chuẩn
+
+- id: `muse-worker-task-ready`, `poll_interval_secs: 5` (mức tối thiểu).
+- script: `~/hooks/scripts/muse-worker-task-ready.sh` — bản chuẩn trong
+  repo tại `hook/muse-worker-task-ready.sh`, cài bằng `install.sh`.
+- prompt: nguyên văn `hook/HOOK_PROMPT.md`.
+- delivery: chat điều phối của chủ hệ thống.
+- Hành vi: quét `state/queue` mỗi 5s; worker chết mà desired=running thì
+  tự chạy `supervisor.sh` (tối đa 1 lần/60s), chỉ wake agent khi thất bại
+  ≥3 lần liên tiếp (tối đa 1 wake/30 phút); ghi nhớ task đã xong để file
+  kết quả bị dọn mất cũng không làm lại việc cũ; chỉ wake khi có task mới thật.
+- Tạo/cập nhật hook xong phải dry-run trước, đúng mới enable.
+
+## 4. Cài đặt (một lệnh + checklist)
+
+```bash
+bash install.sh --hub-url https://hub.example.com --worker-id muse-ten --roles general
+```
+
+`install.sh` idempotent: chạy lại để sửa lệch cấu hình, không đụng
+`state/queue`, `state/results`, không ghi đè `desired_state.txt`.
+Sau đó Muse làm đúng checklist script in ra: kết nối secret store
+`custom.muse-hub`, tạo hook chuẩn (mục 3), `bash supervisor.sh`,
+`bash doctor.sh --full`, nghiệm thu (mục 6).
+
+## 5. Kiểm tra (một lệnh)
+
+```bash
+bash doctor.sh          # local
+bash doctor.sh --full   # thêm --check-hub gọi MCP thật
+```
+
+In PASS/FAIL từng mục; exit 0 chỉ khi không có FAIL. Muse báo nguyên văn
+kết quả, kèm đối chiếu `hooks.list`: hook `muse-worker-task-ready` phải
+enabled và `poll_interval_secs=5` (script không đọc được cấu hình hook
+của nền tảng nên Muse tự xác nhận mục này).
+
+## 6. Nghiệm thu bắt buộc (giống nhau cho mọi Muse)
+
+1. `doctor.sh --full` PASS toàn bộ.
+2. `list_workers` trên Hub thấy Worker ID của mình online, đúng roles,
+   không trùng ID với Muse khác.
+3. Giao 1 task test đúng Worker ID của mình qua Hub: worker claim,
+   hook đánh thức agent, agent thực thi thật, kết quả về Hub qua
+   `finish_task`. Ghi lại job_id và thời gian hoàn thành.
+4. Báo cáo theo mẫu: chuẩn v1, Worker ID, roles, kết quả doctor,
+   job_id task test, thời gian. Chưa qua đủ 4 mục thì không được báo
+   "đã cài xong".
+
+## 7. Phiên bản và nâng cấp
+
+Chuẩn này là v1, worker v3.1. Mọi Muse cài cùng một bản repo đã ghim
+(tag/commit do chủ hệ thống chỉ định), không tự lấy bản mới hơn.
+Nâng cấp: lấy đúng bản mới, chạy lại `install.sh` (giữ hub/id/roles),
+`doctor.sh --full`, nghiệm thu lại mục 6. Không tự sửa code worker/hook
+tại chỗ; lỗi thì báo chủ hệ thống kèm log đã ẩn bí mật.

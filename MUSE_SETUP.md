@@ -1,6 +1,30 @@
-# Cài đặt MCP Worker v3
-Python 3.10+, git, venv. Clone repo vào ~/al-muse-worker hoặc cập nhật bản cũ sau khi sao lưu worker.env và state. Dừng worker cũ trước khi nâng cấp. Chạy bash bootstrap.sh, chmod 600 worker.env. Giữ ID/roles cũ, thêm MUSE_MCP_TOKEN từ secret store và MUSE_HUB_URL (HTTPS origin, không /mcp), MUSE_ADAPTER_MODULE=muse_adapter. URL mẫu https://hub.example.com. Không commit token.
-Chạy .venv/bin/python muse_worker.py --check-hub. Chỉ start sau khi test MCP thành công và runtime Muse thật đã tích hợp queue. bash supervisor.sh (hoặc systemd user nếu nền tảng cho phép, không dùng cả hai). Đặt state/desired_state.txt thành stopped để dừng; running để bật lại. Không chạy native MCP poller và Python poller cùng ID.
-MCP native config: {"mcpServers":{"muse-hub":{"type":"streamable-http","url":"https://hub.example.com/mcp","headers":{"Authorization":"Bearer YOUR_TOKEN"}}}}. Token thật chỉ trong secret store. Python client hỗ trợ Streamable HTTP stateless, không SSE legacy.
-Lưu ý nền tảng Muse (v3.1): worker Python không đọc token từ worker.env. Token nằm trong secret store (kết nối custom.muse-hub); mỗi lần gọi MCP, hub_mcp_client.py lấy một surrogate mới từ authd và lớp egress thay nó bằng token thật khi gửi tới host đã đăng ký. Nếu MUSE_MCP_TOKEN có trong worker.env (32+ ký tự) thì dùng token đó thay thế. Ngoài ra đã sửa lỗi status.json ghi rách: mọi lần ghi đều qua khóa + file tạm + os.replace, và presence_loop đọc-tăng-ghi dưới cùng một khóa.
-Phục hồi VM: đăng ký cron/hook chính thức bên ngoài vòng đời VM nếu có, restore repo/config/adapter, bootstrap và supervisor. Systemd chỉ sống qua reboot nếu filesystem tồn tại. Không đảm bảo thay VM nếu nền tảng không hỗ trợ. Không ghi đè desired_state. Kiểm thử thực tế trước production.
+# Cài đặt Muse Worker — theo INSTALL_STANDARD.md (chuẩn v1)
+
+Tài liệu chuẩn duy nhất là `INSTALL_STANDARD.md`. Tóm tắt thao tác:
+
+```bash
+bash install.sh --hub-url https://hub.example.com --worker-id muse-ten --roles general
+# làm checklist install.sh in ra (secret store, hook 5s, supervisor.sh)
+bash doctor.sh --full
+# nghiệm thu task test đúng Worker ID (INSTALL_STANDARD.md mục 6)
+```
+
+`install.sh` idempotent: chạy lại để sửa lệch cấu hình; giữ hub/id/roles
+hiện có khi không truyền tham số; không đụng state/queue, state/results,
+desired_state. `doctor.sh` in PASS/FAIL từng mục, exit 0 chỉ khi không
+có FAIL.
+
+## Ghi chú nền tảng Muse (đã kiểm chứng)
+
+- Token MCP nằm trong secret store (kết nối `custom.muse-hub`), không đọc
+  từ `worker.env`. Mỗi lần gọi MCP, `hub_mcp_client.py` lấy surrogate mới
+  từ authd; lớp egress thay bằng token thật khi gửi tới host đã đăng ký.
+- Hub sau Cloudflare chặn User-Agent Python-urllib (Error 1010): gọi MCP
+  phải dùng httpx. Không có Bearer thì Hub trả 401 "MCP API key required".
+- `status.json` ghi qua khóa + file tạm + `os.replace` (v3.1) để presence
+  thread và main loop không ghi rách nhau.
+- VM bị nền tảng thay định kỳ (~2 giờ/lần): worker chết theo VM, hook
+  quét 5s tự gọi `supervisor.sh` khởi động lại, không cần cron agent.
+  systemd user bus không kết nối được trên VM này — không dùng systemd.
+- Presence 30s ghim trong code; Hub coi worker offline sau 120s không
+  presence. Lease task 300s, heartbeat 60s, polling nhận task 5s.

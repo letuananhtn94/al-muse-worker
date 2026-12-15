@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Kiểm tra chuẩn cài đặt Muse Worker (INSTALL_STANDARD.md, chuẩn v1).
+# Kiểm tra chuẩn cài đặt Muse Worker (INSTALL_STANDARD.md, chuẩn v1.1).
 # In PASS/FAIL/SKIP từng mục, exit 0 chỉ khi không có FAIL.
 #   bash doctor.sh          # kiểm tra local
 #   bash doctor.sh --full   # thêm --check-hub (gọi MCP thật tới Hub)
@@ -158,6 +158,23 @@ else
   bad "chưa cài script hook vào $HOOKS_DIR/scripts/"
 fi
 
+# 10b. Hook thật sự đang chạy: heartbeat do chính script hook ghi mỗi
+# lượt poll 5s. Chỉ có file script trên đĩa là chưa đủ — hook chưa tạo,
+# chưa enable, hoặc trỏ sai script_path đều cho heartbeat thiếu/cũ và
+# worker sẽ chết lặng ở lần VM bị thay tiếp theo.
+HEARTBEAT_FILE="$HOOKS_DIR/state/muse-worker-hook-heartbeat"
+if [ -f "$HEARTBEAT_FILE" ]; then
+  HB_MTIME="$(stat -c %Y "$HEARTBEAT_FILE" 2>/dev/null || echo 0)"
+  HB_AGE=$(( $(date +%s) - HB_MTIME ))
+  if [ "$HB_AGE" -ge 0 ] && [ "$HB_AGE" -lt 30 ]; then
+    ok "hook đang chạy thật (heartbeat ${HB_AGE}s < 30s)"
+  else
+    bad "heartbeat hook cũ ${HB_AGE}s (>= 30s): hook chưa enable, trỏ sai script_path, hoặc đã dừng — kiểm tra hooks.list rồi chờ 10s chạy lại doctor"
+  fi
+else
+  bad "chưa có heartbeat hook ($HEARTBEAT_FILE): hook chưa chạy lần nào — tạo + enable hook muse-worker-task-ready (poll 5s), chờ 10s rồi chạy lại doctor"
+fi
+
 # 11. --full: gọi MCP thật tới Hub.
 if [ "$FULL" = "1" ]; then
   if [ -x "$BASE/.venv/bin/python" ]; then
@@ -175,5 +192,5 @@ fi
 
 echo "----"
 echo "doctor: PASS $PASS, FAIL $FAIL, SKIP $SKIP"
-echo "doctor: Muse tự đối chiếu thêm bằng hooks.list — hook muse-worker-task-ready phải enabled, poll_interval_secs=5."
+echo "doctor: heartbeat tươi chứng minh hook đang chạy; Muse vẫn đối chiếu thêm hooks.list — poll_interval_secs phải bằng 5."
 [ "$FAIL" = "0" ]

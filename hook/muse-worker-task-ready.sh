@@ -20,11 +20,19 @@ PID_FILE="$BASE/state/worker.pid"
 STATE_DIR="$HOME/hooks/state"
 DONE_FILE="$STATE_DIR/muse-worker-done-jobs.tsv"
 RESTART_STATE="$STATE_DIR/muse-worker-restart.state"
+HEARTBEAT_FILE="$STATE_DIR/muse-worker-hook-heartbeat"
 
 mkdir -p "$EXECUTING" "$STATE_DIR" 2>/dev/null || true
 NOW="$(date +%s)"
 DRY=0
 [ "$HATCH_HOOK_DRY_RUN" = "1" ] && DRY=1
+
+# Heartbeat: bằng chứng hook thật sự đang chạy (đã tạo + đã enable),
+# không chỉ có file script trên đĩa. doctor.sh kiểm tra tuổi file này.
+# Dry-run không ghi, để không giả lập được trạng thái enabled.
+if [ "$DRY" != "1" ]; then
+  printf '%s\n' "$NOW" > "$HEARTBEAT_FILE" 2>/dev/null || true
+fi
 
 DESIRED=""
 [ -f "$DESIRED_FILE" ] && DESIRED="$(tr -d '[:space:]' < "$DESIRED_FILE")"

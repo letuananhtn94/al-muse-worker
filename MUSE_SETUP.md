@@ -1,4 +1,4 @@
-# Cài đặt Muse Worker — theo INSTALL_STANDARD.md (chuẩn v1)
+# Cài đặt Muse Worker — theo INSTALL_STANDARD.md (chuẩn v1.1)
 
 Tài liệu chuẩn duy nhất là `INSTALL_STANDARD.md`. Tóm tắt thao tác:
 

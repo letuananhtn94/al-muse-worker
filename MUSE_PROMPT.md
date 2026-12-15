@@ -25,3 +25,5 @@ Báo cáo theo mẫu mục 6: chuẩn v1.1, Worker ID, roles, kết quả doctor
 job_id task test, thời gian. Không tuyên bố thành công nếu chưa
 nghiệm thu thật. Không chạy poller MCP native song song, không cron
 agent giám sát, không systemd, không sửa tay worker.env/script hook.
+
+Prompt copy-paste đầy đủ để chủ hệ thống gửi cho Muse mới: `SETUP_PROMPT.md`.

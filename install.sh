@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cài đặt chuẩn Muse Worker (INSTALL_STANDARD.md, chuẩn v1.1).
+# Cài đặt chuẩn Muse Worker (INSTALL_STANDARD.md, chuẩn v1.2).
 # Idempotent: chạy lại để sửa lệch cấu hình. Không ghi token, không in bí mật.
 #
 # Cách dùng:
@@ -11,7 +11,7 @@
 # Biến môi trường (chỉ dùng khi kiểm thử): AL_WORKER_HOME, HOOKS_DIR.
 set -euo pipefail
 
-STANDARD_VERSION=1.1
+STANDARD_VERSION=1.2
 SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
 BASE="${AL_WORKER_HOME:-$HOME/al-muse-worker}"
 HOOKS_DIR="${HOOKS_DIR:-$HOME/hooks}"
@@ -156,7 +156,8 @@ install: phần script xong. Muse PHẢI làm tiếp đúng checklist này (scri
   2. Hook: tạo/cập nhật hook id muse-worker-task-ready, poll_interval_secs=5,
      script_path ~/hooks/scripts/muse-worker-task-ready.sh,
      prompt nguyên văn trong hook/HOOK_PROMPT.md, delivery là chat điều phối.
-     Chạy dry-run trước, đúng mới enable.
+     Chạy dry-run trước, đúng mới enable. Đối chiếu hooks.view sau khi
+     enable: enabled, poll 5, script_path đúng (không dán script trực tiếp).
   3. Khởi động worker: bash $BASE/supervisor.sh
   4. Chờ ít nhất 10 giây cho hook ghi heartbeat, rồi kiểm tra:
      bash $BASE/doctor.sh --full  (phải PASS toàn bộ, gồm mục heartbeat hook)

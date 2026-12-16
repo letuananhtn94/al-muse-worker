@@ -1,4 +1,4 @@
-# Yêu cầu Muse cài Muse Worker theo chuẩn v1.1
+# Yêu cầu Muse cài Muse Worker theo chuẩn v1.2
 
 Đọc `INSTALL_STANDARD.md` trong repo này và làm đúng nguyên văn.
 Không tự chọn kiến trúc, cấu hình hay cơ chế phục hồi khác; lệch chuẩn
@@ -21,7 +21,7 @@ Các bước:
 5. Nghiệm thu theo INSTALL_STANDARD.md mục 6: task test đúng Worker ID
    hoàn thành đầu-cuối qua Hub, hook đánh thức được agent.
 
-Báo cáo theo mẫu mục 6: chuẩn v1.1, Worker ID, roles, kết quả doctor,
+Báo cáo theo mẫu mục 6: chuẩn v1.2, Worker ID, roles, kết quả doctor,
 job_id task test, thời gian. Không tuyên bố thành công nếu chưa
 nghiệm thu thật. Không chạy poller MCP native song song, không cron
 agent giám sát, không systemd, không sửa tay worker.env/script hook.

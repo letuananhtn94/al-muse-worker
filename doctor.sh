@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Kiểm tra chuẩn cài đặt Muse Worker (INSTALL_STANDARD.md, chuẩn v1.1).
+# Kiểm tra chuẩn cài đặt Muse Worker (INSTALL_STANDARD.md, chuẩn v1.2).
 # In PASS/FAIL/SKIP từng mục, exit 0 chỉ khi không có FAIL.
 #   bash doctor.sh          # kiểm tra local
 #   bash doctor.sh --full   # thêm --check-hub (gọi MCP thật tới Hub)

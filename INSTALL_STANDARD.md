@@ -1,4 +1,4 @@
-# Chuẩn cài đặt Muse Worker — v1.1
+# Chuẩn cài đặt Muse Worker — v1.2
 
 Mọi Muse cài worker theo đúng tài liệu này, nguyên văn. Không tự chọn
 kiến trúc, cấu hình hay cơ chế phục hồi khác. Lệch chuẩn = chưa cài xong.
@@ -54,10 +54,16 @@ Git hay log. Hub URL thật và token không commit vào repo (tài liệu dùng
 - prompt: nguyên văn `hook/HOOK_PROMPT.md`.
 - delivery: chat điều phối của chủ hệ thống.
 - Hành vi: quét `state/queue` mỗi 5s; worker chết mà desired=running thì
-  tự chạy `supervisor.sh` (tối đa 1 lần/60s), chỉ wake agent khi thất bại
+  tự chạy `supervisor.sh` (tối đa 1 lần/60s); worker còn sống nhưng
+  presence cũ quá 180s thì `supervisor.sh restart` (Hub coi offline sau
+  120s, kiểm tra pid thôi không thấy lỗi này); chỉ wake agent khi thất bại
   ≥3 lần liên tiếp (tối đa 1 wake/30 phút); ghi nhớ task đã xong để file
   kết quả bị dọn mất cũng không làm lại việc cũ; chỉ wake khi có task mới thật.
-- Tạo/cập nhật hook xong phải dry-run trước, đúng mới enable.
+- Tạo/cập nhật hook xong phải dry-run trước, đúng mới enable. Sau khi
+  enable, đối chiếu `hooks.view`: enabled, `poll_interval_secs=5`,
+  `script_path` đúng `~/hooks/scripts/muse-worker-task-ready.sh`
+  (không dán nội dung script trực tiếp vào định nghĩa hook, để cập nhật
+  file là hook chạy bản mới). Báo cáo cài đặt phải kèm kết quả đối chiếu này.
 - Mỗi lượt poll thật, script hook ghi heartbeat vào
   `~/hooks/state/muse-worker-hook-heartbeat` (dry-run không ghi).
   Đây là bằng chứng hook đã tạo + đã enable + trỏ đúng script;
@@ -97,15 +103,18 @@ Muse báo nguyên văn kết quả, kèm đối chiếu `hooks.list`
 3. Giao 1 task test đúng Worker ID của mình qua Hub: worker claim,
    hook đánh thức agent, agent thực thi thật, kết quả về Hub qua
    `finish_task`. Ghi lại job_id và thời gian hoàn thành.
-4. Báo cáo theo mẫu: chuẩn v1.1, Worker ID, roles, kết quả doctor,
+4. Báo cáo theo mẫu: chuẩn v1.2, Worker ID, roles, kết quả doctor,
+   đối chiếu hooks.view,
    job_id task test, thời gian. Chưa qua đủ 4 mục thì không được báo
    "đã cài xong".
 
 ## 7. Phiên bản và nâng cấp
 
-Chuẩn này là v1.1, worker v3.1. (v1.1 thêm heartbeat hook + mục doctor
-bắt buộc heartbeat tươi, sau vụ 2026-12-14 worker online lúc cài rồi
-chết lặng khi VM bị thay vì hook chưa chạy thật mà doctor v1 vẫn PASS.) Mọi Muse cài cùng một bản repo đã ghim
+Chuẩn này là v1.2, worker v3.1. (v1.1 thêm heartbeat hook + mục doctor
+bắt buộc heartbeat tươi. v1.2: hook khởi động lại cả khi presence cũ
+quá 180s dù tiến trình còn sống, và bắt buộc đối chiếu hooks.view —
+sau vụ 2026-12-16 worker online lúc cài, doctor PASS, vẫn rớt dài khi
+VM bị thay.) Mọi Muse cài cùng một bản repo đã ghim
 (tag/commit do chủ hệ thống chỉ định), không tự lấy bản mới hơn.
 Nâng cấp: lấy đúng bản mới, chạy lại `install.sh` (giữ hub/id/roles),
 `doctor.sh --full`, nghiệm thu lại mục 6. Không tự sửa code worker/hook

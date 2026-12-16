@@ -5,7 +5,7 @@ rồi gửi toàn bộ khối trong khung cho Muse mới. Mỗi Muse một Worke
 riêng, không trùng nhau.
 
 ```text
-Cài Muse Worker theo chuẩn v1.1 trong repo letuananhtn94/al-muse-worker
+Cài Muse Worker theo chuẩn v1.2 trong repo letuananhtn94/al-muse-worker
 (nhánh main, bản mới nhất). Đọc INSTALL_STANDARD.md trong repo và làm
 đúng nguyên văn. Không tự chọn kiến trúc, cấu hình hay cơ chế phục hồi
 khác; lệch chuẩn là chưa cài xong.
@@ -32,7 +32,10 @@ Các bước bắt buộc, theo đúng thứ tự:
    b. Tạo hook id muse-worker-task-ready, poll_interval_secs=5,
       script_path ~/hooks/scripts/muse-worker-task-ready.sh,
       prompt nguyên văn trong hook/HOOK_PROMPT.md, delivery là chat
-      điều phối của tôi. Dry-run trước, đúng mới enable.
+      điều phối của tôi. Dry-run trước, đúng mới enable. Sau khi
+      enable, đối chiếu hooks.view: enabled, poll_interval_secs=5,
+      script_path đúng ~/hooks/scripts/muse-worker-task-ready.sh
+      (không dán nội dung script trực tiếp vào định nghĩa hook).
    c. bash ~/al-muse-worker/supervisor.sh để khởi động worker.
 4. Chờ ít nhất 10 giây cho hook ghi heartbeat, rồi chạy
    bash ~/al-muse-worker/doctor.sh --full.
@@ -59,7 +62,8 @@ Cấm:
 - Không tuyên bố thành công khi chưa có kết quả thật.
 
 Báo cáo cuối cùng theo đúng mẫu này:
-- Chuẩn: v1.1, commit repo đã cài
+- Chuẩn: v1.2, commit repo đã cài
+- Đối chiếu hooks.view nguyên văn (enabled, poll_interval_secs, script_path)
 - Worker ID, roles
 - Kết quả doctor.sh --full nguyên văn (PASS/FAIL từng mục)
 - job_id task nghiệm thu + thời gian hoàn thành

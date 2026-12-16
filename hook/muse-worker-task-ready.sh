@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Hook: canh task Muse Worker + tự khởi động lại worker, không tốn token.
 # Poll 5s bằng script nhẹ, không gọi Hub, không dùng bí mật.
-# - Worker chết mà desired=running: tự chạy supervisor.sh (tối đa 1 lần/60s),
+# - Worker chết mà desired=running: tự chạy supervisor.sh (tối đa 1 lần/60s).
+# - Worker còn sống nhưng presence cũ quá 180s (không liên lạc được Hub):
+#   supervisor.sh restart, vì kiểm tra pid thôi thì không thấy lỗi này.
 #   chỉ wake agent khi khởi động lại thất bại >=3 lần liên tiếp
 #   (và tối đa 1 lần wake/30 phút cho cùng sự cố).
 # - Có task queue chưa có kết quả và chưa từng thấy xong: wake agent thực thi.
@@ -47,7 +49,25 @@ worker_alive() {
   [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
 }
 
+presence_stale() {
+  # Worker còn sống nhưng last_presence_at cũ quá 180s: Hub coi offline
+  # (ngưỡng 120s) dù tiến trình chưa chết. Không đọc được thì coi như tươi.
+  local ts epoch
+  [ -f "$BASE/state/status.json" ] || return 1
+  ts="$(grep -o '"last_presence_at": "[^"]*"' "$BASE/state/status.json" 2>/dev/null | head -1 | cut -d'"' -f4)"
+  [ -n "$ts" ] || return 1
+  epoch="$(date -d "$ts" +%s 2>/dev/null || echo 0)"
+  [ "$epoch" -gt 0 ] && [ $((NOW - epoch)) -gt 180 ]
+}
+
+RESTART_MODE=""
 if ! worker_alive; then
+  RESTART_MODE="start"
+elif presence_stale; then
+  RESTART_MODE="restart"
+fi
+
+if [ -n "$RESTART_MODE" ]; then
   LAST_ATTEMPT=0
   FAILS=0
   LAST_WAKE=0
@@ -63,7 +83,11 @@ if ! worker_alive; then
   if [ "$DRY" = "1" ]; then
     silent "worker-dead-dry-run" '{}'
   fi
-  timeout 30 bash "$BASE/supervisor.sh" >/dev/null 2>&1 || true
+  if [ "$RESTART_MODE" = "restart" ]; then
+    timeout 45 bash "$BASE/supervisor.sh" restart >/dev/null 2>&1 || true
+  else
+    timeout 30 bash "$BASE/supervisor.sh" >/dev/null 2>&1 || true
+  fi
   sleep 2
   if worker_alive; then
     echo "$NOW 0 $LAST_WAKE" > "$RESTART_STATE"

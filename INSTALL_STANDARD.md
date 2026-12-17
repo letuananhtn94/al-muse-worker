@@ -1,4 +1,4 @@
-# Chuẩn cài đặt Muse Worker — v1.2
+# Chuẩn cài đặt Muse Worker — v1.3
 
 Mọi Muse cài worker theo đúng tài liệu này, nguyên văn. Không tự chọn
 kiến trúc, cấu hình hay cơ chế phục hồi khác. Lệch chuẩn = chưa cài xong.
@@ -69,6 +69,33 @@ Git hay log. Hub URL thật và token không commit vào repo (tài liệu dùng
   Đây là bằng chứng hook đã tạo + đã enable + trỏ đúng script;
   doctor bắt buộc heartbeat tươi dưới 30s mới PASS (mục 5).
 
+### Hook watchdog (lớp dự phòng, v1.3)
+
+- id: `muse-worker-watchdog`, `poll_interval_secs: 60`, script chuẩn
+  `hook/muse-worker-watchdog.sh` cài vào
+  `~/hooks/scripts/muse-worker-watchdog.sh`, delivery chat điều phối.
+- Heartbeat hook chính tươi ≤120s: watchdog im lặng. Cũ >120s:
+  watchdog tự restart worker (chết → `supervisor.sh`; presence cũ
+  >180s → `supervisor.sh restart`), backoff 1 lần/60s, chỉ wake agent
+  khi restart hỏng ≥3 lần (tối đa 1 wake/30 phút) hoặc hook chính chết
+  mà worker vẫn ổn. `desired != running`: im lặng tuyệt đối.
+- Mỗi lượt poll thật ghi `~/hooks/state/muse-worker-watchdog-heartbeat`
+  (dry-run không ghi). Tạo xong dry-run, đúng mới enable, đối chiếu
+  `hooks.view`: enabled, poll 60, `script_path` đúng, không dán script
+  trực tiếp vào định nghĩa.
+- Dòng kiểm tra worker trong `HEARTBEAT.md` (nhịp agent 30 phút):
+  "Muse Worker: kiểm tra hook chính muse-worker-task-ready còn
+  enabled/poll 5s và heartbeat tươi (<120s), worker sống và presence
+  tươi trong ~/al-muse-worker/state/status.json. Bình thường thì im
+  lặng. Hỏng thì sửa (enable lại hook, chạy supervisor.sh), xác minh
+  thật rồi báo chủ hệ thống."
+- Nghiệm thu watchdog: tắt hook chính + kill worker, watchdog tự
+  khởi động lại worker trong tối đa ~3 phút; bật lại hook chính,
+  doctor PASS toàn bộ. Báo cáo kèm mốc thời gian.
+- Giới hạn: cả hai hook cùng không được khôi phục sau thay VM thì chỉ
+  còn heartbeat agent 30 phút; không cơ chế trong máy nào giữ online
+  100% qua thay VM. Watchdog không tự enable lại hook chính được.
+
 ## 4. Cài đặt (một lệnh + checklist)
 
 ```bash
@@ -91,7 +118,9 @@ bash doctor.sh --full   # thêm --check-hub gọi MCP thật
 In PASS/FAIL từng mục; exit 0 chỉ khi không có FAIL. Mục heartbeat hook
 tươi dưới 30s là điều kiện PASS bắt buộc: chỉ có file script trên đĩa
 là chưa đủ, hook chưa tạo/chưa enable/trỏ sai đường dẫn đều FAIL.
-Sau khi enable hook, chờ ít nhất 10 giây rồi mới chạy doctor.
+Sau khi enable cả hai hook, chờ ít nhất 70 giây rồi mới chạy doctor.
+Doctor còn bắt buộc heartbeat watchdog tươi dưới 90 giây và script
+watchdog khớp bản chuẩn (tổng 30 mục).
 Muse báo nguyên văn kết quả, kèm đối chiếu `hooks.list`
 `poll_interval_secs=5`.
 
@@ -103,18 +132,19 @@ Muse báo nguyên văn kết quả, kèm đối chiếu `hooks.list`
 3. Giao 1 task test đúng Worker ID của mình qua Hub: worker claim,
    hook đánh thức agent, agent thực thi thật, kết quả về Hub qua
    `finish_task`. Ghi lại job_id và thời gian hoàn thành.
-4. Báo cáo theo mẫu: chuẩn v1.2, Worker ID, roles, kết quả doctor,
+4. Báo cáo theo mẫu: chuẩn v1.3, Worker ID, roles, kết quả doctor,
    đối chiếu hooks.view,
    job_id task test, thời gian. Chưa qua đủ 4 mục thì không được báo
    "đã cài xong".
 
 ## 7. Phiên bản và nâng cấp
 
-Chuẩn này là v1.2, worker v3.1. (v1.1 thêm heartbeat hook + mục doctor
+Chuẩn này là v1.3, worker v3.1. (v1.1 thêm heartbeat hook + mục doctor
 bắt buộc heartbeat tươi. v1.2: hook khởi động lại cả khi presence cũ
-quá 180s dù tiến trình còn sống, và bắt buộc đối chiếu hooks.view —
-sau vụ 2026-12-16 worker online lúc cài, doctor PASS, vẫn rớt dài khi
-VM bị thay.) Mọi Muse cài cùng một bản repo đã ghim
+quá 180s dù tiến trình còn sống, và bắt buộc đối chiếu hooks.view.
+v1.3: thêm hook watchdog 60 giây + dòng HEARTBEAT.md, doctor 30 mục,
+nghiệm thu tắt hook chính thật — sau khi watchdog test thật trên máy
+lead 2026-12-17: tắt hook chính + kill worker, tự dậy trong ~3 phút.) Mọi Muse cài cùng một bản repo đã ghim
 (tag/commit do chủ hệ thống chỉ định), không tự lấy bản mới hơn.
 Nâng cấp: lấy đúng bản mới, chạy lại `install.sh` (giữ hub/id/roles),
 `doctor.sh --full`, nghiệm thu lại mục 6. Không tự sửa code worker/hook

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cài đặt chuẩn Muse Worker (INSTALL_STANDARD.md, chuẩn v1.2).
+# Cài đặt chuẩn Muse Worker (INSTALL_STANDARD.md, chuẩn v1.3).
 # Idempotent: chạy lại để sửa lệch cấu hình. Không ghi token, không in bí mật.
 #
 # Cách dùng:
@@ -11,7 +11,7 @@
 # Biến môi trường (chỉ dùng khi kiểm thử): AL_WORKER_HOME, HOOKS_DIR.
 set -euo pipefail
 
-STANDARD_VERSION=1.2
+STANDARD_VERSION=1.3
 SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
 BASE="${AL_WORKER_HOME:-$HOME/al-muse-worker}"
 HOOKS_DIR="${HOOKS_DIR:-$HOME/hooks}"
@@ -96,10 +96,11 @@ if [ "$SRC_DIR" != "$BASE" ]; then
     [ -f "$SRC_DIR/$f" ] && run cp -f "$SRC_DIR/$f" "$BASE/$f"
   done
   run cp -f "$SRC_DIR/hook/muse-worker-task-ready.sh" "$BASE/hook/muse-worker-task-ready.sh"
+  run cp -f "$SRC_DIR/hook/muse-worker-watchdog.sh" "$BASE/hook/muse-worker-watchdog.sh"
   run cp -f "$SRC_DIR/hook/HOOK_PROMPT.md" "$BASE/hook/HOOK_PROMPT.md"
 fi
 run chmod +x "$BASE/supervisor.sh" "$BASE/bootstrap.sh" "$BASE/install.sh" "$BASE/doctor.sh" \
-  "$BASE/hook/muse-worker-task-ready.sh"
+  "$BASE/hook/muse-worker-task-ready.sh" "$BASE/hook/muse-worker-watchdog.sh"
 
 # 2. venv + thư viện.
 if [ "$SKIP_VENV" = "1" ]; then
@@ -146,7 +147,9 @@ fi
 # 5. Script hook chuẩn.
 run cp -f "$BASE/hook/muse-worker-task-ready.sh" "$HOOKS_DIR/scripts/muse-worker-task-ready.sh"
 run chmod +x "$HOOKS_DIR/scripts/muse-worker-task-ready.sh"
-say "đã cài script hook chuẩn vào $HOOKS_DIR/scripts/muse-worker-task-ready.sh"
+run cp -f "$BASE/hook/muse-worker-watchdog.sh" "$HOOKS_DIR/scripts/muse-worker-watchdog.sh"
+run chmod +x "$HOOKS_DIR/scripts/muse-worker-watchdog.sh"
+say "đã cài script hook + watchdog chuẩn vào $HOOKS_DIR/scripts/"
 
 cat <<EOF
 
@@ -158,9 +161,19 @@ install: phần script xong. Muse PHẢI làm tiếp đúng checklist này (scri
      prompt nguyên văn trong hook/HOOK_PROMPT.md, delivery là chat điều phối.
      Chạy dry-run trước, đúng mới enable. Đối chiếu hooks.view sau khi
      enable: enabled, poll 5, script_path đúng (không dán script trực tiếp).
-  3. Khởi động worker: bash $BASE/supervisor.sh
-  4. Chờ ít nhất 10 giây cho hook ghi heartbeat, rồi kiểm tra:
-     bash $BASE/doctor.sh --full  (phải PASS toàn bộ, gồm mục heartbeat hook)
-  5. Nghiệm thu: giao 1 task test đúng Worker ID $WORKER_ID qua Hub,
-     hook phải đánh thức agent, kết quả thật phải về Hub. Chưa qua thì chưa xong.
+  3. Hook watchdog: tạo/cập nhật hook id muse-worker-watchdog,
+     poll_interval_secs=60, script_path ~/hooks/scripts/muse-worker-watchdog.sh,
+     delivery là chat điều phối. Dry-run trước (phải im lặng khi hook chính
+     khỏe), đúng mới enable. Đối chiếu hooks.view: enabled, poll 60,
+     script_path đúng (không dán script trực tiếp).
+  4. Thêm dòng kiểm tra worker vào HEARTBEAT.md theo nguyên văn trong
+     INSTALL_STANDARD.md.
+  5. Khởi động worker: bash $BASE/supervisor.sh
+  6. Chờ ít nhất 70 giây cho cả hai hook ghi heartbeat, rồi kiểm tra:
+     bash $BASE/doctor.sh --full  (phải PASS toàn bộ, gồm heartbeat
+     hook chính < 30s và heartbeat watchdog < 90s)
+  7. Nghiệm thu: giao 1 task test đúng Worker ID $WORKER_ID qua Hub,
+     hook phải đánh thức agent, kết quả thật phải về Hub; và tắt hook
+     chính + kill worker, watchdog phải tự khởi động lại worker trong
+     tối đa ~3 phút, rồi bật lại hook chính. Chưa qua thì chưa xong.
 EOF

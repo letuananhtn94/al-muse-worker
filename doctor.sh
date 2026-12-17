@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Kiểm tra chuẩn cài đặt Muse Worker (INSTALL_STANDARD.md, chuẩn v1.2).
+# Kiểm tra chuẩn cài đặt Muse Worker (INSTALL_STANDARD.md, chuẩn v1.3).
 # In PASS/FAIL/SKIP từng mục, exit 0 chỉ khi không có FAIL.
 #   bash doctor.sh          # kiểm tra local
 #   bash doctor.sh --full   # thêm --check-hub (gọi MCP thật tới Hub)
@@ -173,6 +173,31 @@ if [ -f "$HEARTBEAT_FILE" ]; then
   fi
 else
   bad "chưa có heartbeat hook ($HEARTBEAT_FILE): hook chưa chạy lần nào — tạo + enable hook muse-worker-task-ready (poll 5s), chờ 10s rồi chạy lại doctor"
+fi
+
+# 10c. Script watchdog khớp bản chuẩn + watchdog đang chạy thật
+# (heartbeat tươi dưới 90s, poll 60s). Cùng bài học v1.1: chỉ có file
+# script trên đĩa là chưa đủ.
+if [ -f "$HOOKS_DIR/scripts/muse-worker-watchdog.sh" ]; then
+  if cmp -s "$HOOKS_DIR/scripts/muse-worker-watchdog.sh" "$BASE/hook/muse-worker-watchdog.sh"; then
+    ok "script watchdog khớp bản chuẩn"
+  else
+    bad "script watchdog khác bản chuẩn (chạy lại install.sh)"
+  fi
+else
+  bad "chưa cài script watchdog vào $HOOKS_DIR/scripts/"
+fi
+WATCHDOG_HEARTBEAT="$HOOKS_DIR/state/muse-worker-watchdog-heartbeat"
+if [ -f "$WATCHDOG_HEARTBEAT" ]; then
+  WD_MTIME="$(stat -c %Y "$WATCHDOG_HEARTBEAT" 2>/dev/null || echo 0)"
+  WD_AGE=$(( $(date +%s) - WD_MTIME ))
+  if [ "$WD_AGE" -ge 0 ] && [ "$WD_AGE" -lt 90 ]; then
+    ok "watchdog đang chạy thật (heartbeat ${WD_AGE}s < 90s)"
+  else
+    bad "heartbeat watchdog cũ ${WD_AGE}s (>= 90s): hook muse-worker-watchdog chưa enable, trỏ sai script_path, hoặc đã dừng — kiểm tra hooks.list rồi chờ 70s chạy lại doctor"
+  fi
+else
+  bad "chưa có heartbeat watchdog ($WATCHDOG_HEARTBEAT): hook muse-worker-watchdog chưa chạy lần nào — tạo + enable hook (poll 60s), chờ 70s rồi chạy lại doctor"
 fi
 
 # 11. --full: gọi MCP thật tới Hub.

@@ -5,7 +5,7 @@ rồi gửi toàn bộ khối trong khung cho Muse mới. Mỗi Muse một Worke
 riêng, không trùng nhau.
 
 ```text
-Cài Muse Worker theo chuẩn v1.2 trong repo letuananhtn94/al-muse-worker
+Cài Muse Worker theo chuẩn v1.3 trong repo letuananhtn94/al-muse-worker
 (nhánh main, bản mới nhất). Đọc INSTALL_STANDARD.md trong repo và làm
 đúng nguyên văn. Không tự chọn kiến trúc, cấu hình hay cơ chế phục hồi
 khác; lệch chuẩn là chưa cài xong.
@@ -36,13 +36,23 @@ Các bước bắt buộc, theo đúng thứ tự:
       enable, đối chiếu hooks.view: enabled, poll_interval_secs=5,
       script_path đúng ~/hooks/scripts/muse-worker-task-ready.sh
       (không dán nội dung script trực tiếp vào định nghĩa hook).
-   c. bash ~/al-muse-worker/supervisor.sh để khởi động worker.
-4. Chờ ít nhất 10 giây cho hook ghi heartbeat, rồi chạy
+   c. Tạo hook watchdog id muse-worker-watchdog,
+      poll_interval_secs=60,
+      script_path ~/hooks/scripts/muse-worker-watchdog.sh,
+      delivery là chat điều phối của tôi. Dry-run trước (phải im
+      lặng khi hook chính khỏe), đúng mới enable. Đối chiếu
+      hooks.view: enabled, poll_interval_secs=60, script_path đúng
+      (không dán nội dung script trực tiếp vào định nghĩa hook).
+   d. Thêm dòng kiểm tra worker vào HEARTBEAT.md theo nguyên văn
+      trong INSTALL_STANDARD.md.
+   e. bash ~/al-muse-worker/supervisor.sh để khởi động worker.
+4. Chờ ít nhất 70 giây cho cả hai hook ghi heartbeat, rồi chạy
    bash ~/al-muse-worker/doctor.sh --full.
-   Phải PASS toàn bộ, gồm mục "hook đang chạy thật (heartbeat < 30s)".
-   FAIL mục heartbeat nghĩa là hook chưa tạo/chưa enable/trỏ sai
-   script_path — sửa theo hướng dẫn doctor in ra, chờ 10 giây,
-   chạy lại. Chỉ có file script trên đĩa là chưa đủ.
+   Phải PASS toàn bộ 30 mục, gồm heartbeat hook chính tươi dưới
+   30 giây và heartbeat watchdog tươi dưới 90 giây.
+   FAIL mục heartbeat nghĩa là hook tương ứng chưa tạo/chưa
+   enable/trỏ sai script_path — sửa theo hướng dẫn doctor in ra,
+   chờ, chạy lại. Chỉ có file script trên đĩa là chưa đủ.
 5. Nghiệm thu task thật: giao 1 task test đúng Worker ID của bạn qua
    Hub (assign_task với target_worker_id là ID của bạn), worker claim,
    hook đánh thức bạn, bạn thực thi thật và kết quả về Hub qua
@@ -50,9 +60,14 @@ Các bước bắt buộc, theo đúng thứ tự:
 6. Kiểm tra sống sót qua khởi động lại: kill tiến trình worker
    (pid trong ~/al-muse-worker/state/worker.pid), chờ tối đa 30 giây,
    xác nhận hook tự khởi động lại worker (pid mới, presence tươi
-   trong state/status.json) mà không cần bạn can thiệp. Online lúc
-   cài không chứng minh được gì; bước này mới chứng minh worker
-   không chết lặng khi VM bị thay.
+   trong state/status.json) mà không cần bạn can thiệp.
+7. Nghiệm thu watchdog: ghi lại thời gian, tắt hook chính
+   muse-worker-task-ready và kill worker. Chờ tối đa 3 phút, xác
+   nhận watchdog tự khởi động lại worker (pid mới, presence tươi)
+   mà không cần bạn can thiệp. Bật lại hook chính, chờ heartbeat
+   tươi, doctor.sh --full PASS toàn bộ. Online lúc cài không chứng
+   minh được gì; hai bước này mới chứng minh worker không chết
+   lặng khi VM bị thay hoặc hook chính chết.
 
 Cấm:
 - Không chạy poller MCP native song song với worker Python.
@@ -62,8 +77,9 @@ Cấm:
 - Không tuyên bố thành công khi chưa có kết quả thật.
 
 Báo cáo cuối cùng theo đúng mẫu này:
-- Chuẩn: v1.2, commit repo đã cài
-- Đối chiếu hooks.view nguyên văn (enabled, poll_interval_secs, script_path)
+- Chuẩn: v1.3, commit repo đã cài
+- Đối chiếu hooks.view nguyên văn của cả hai hook (enabled,
+  poll_interval_secs, script_path)
 - Worker ID, roles
 - Kết quả doctor.sh --full nguyên văn (PASS/FAIL từng mục)
 - job_id task nghiệm thu + thời gian hoàn thành
